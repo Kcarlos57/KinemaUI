@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Hand Gesture Tracker</title>
+    <title>Advanced Cyberpunk Hand Tracking UI - Beginner Friendly</title>
     
     <style>
         /* ============================================
@@ -118,6 +118,48 @@
         .control-btn.active {
             background: rgba(0, 255, 140, 0.6); /* Even brighter green */
         }
+
+        /* ===== DEBUG PANEL ===== */
+        #debugPanel {
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 320px;
+            height: 100vh;
+            background: rgba(0, 0, 0, 0.92);
+            border-left: 2px solid #00d4ff;
+            color: #00d4ff;
+            font-size: 11px;
+            font-family: 'Courier New', monospace;
+            padding: 10px;
+            overflow-y: auto;
+            z-index: 999;
+            box-shadow: -10px 0 25px rgba(0, 212, 255, 0.3);
+        }
+
+        #debugPanel h3 {
+            margin-bottom: 8px;
+            font-size: 14px;
+            color: #00ff8c;
+            text-shadow: 0 0 8px #00ff8c;
+        }
+
+        .debug-line {
+            margin-bottom: 4px;
+            opacity: 0.9;
+        }
+
+        .debug-func {
+            color: #ff00ff;
+        }
+
+        .debug-warn {
+            color: #ff6b00;
+        }
+
+        .debug-error {
+            color: #ff4444;
+        }
     </style>
 </head>
 <body>
@@ -132,6 +174,11 @@
         <!-- Canvas where we draw all the hand tracking graphics -->
         <canvas id="canvas"></canvas>
         
+        <div id="debugPanel">
+            <h3>🧠 DEBUG STREAM</h3>
+            <div id="debugOutput"></div>
+        </div>
+
         <!-- Information display box -->
         <div id="info">
             <div style="font-size: 18px; margin-bottom: 10px;">⚡ NEURAL INTERFACE v3.0</div>
@@ -139,6 +186,12 @@
             <div id="handData"></div>
             <div id="gestureData"></div>
             <div id="distanceData"></div>
+        </div>
+
+        <!-- Audio visualizer (shows which fingers are making sound) -->
+        <div id="audioViz" style="display: none; position: absolute; top: 160px; left: 20px; background: rgba(0, 0, 0, 0.8); border: 1px solid #ff6b00; padding: 10px; color: #ff6b00; font-size: 12px; max-width: 300px;">
+            <div style="font-weight: bold; margin-bottom: 5px;">♪ AUDIO LEVELS</div>
+            <div id="audioLevels"></div>
         </div>
 
         <!-- Gesture indicator (starts hidden, shows when gesture detected) -->
@@ -151,7 +204,7 @@
             <button class="control-btn active" onclick="toggleEffect('skeleton')">Skeleton</button>
             <button class="control-btn active" onclick="toggleEffect('nodes')">Nodes</button>
             <button class="control-btn active" onclick="toggleEffect('data')">Data Viz</button>
-            <button class="control-btn active" onclick="toggleEffect('particles')">Particles</button>
+            <button class="control-btn active" onclick="toggleMusic()">Music</button>
         </div>
     </div>
 
@@ -189,13 +242,16 @@
         const gestureDataElement = document.getElementById('gestureData');
         const distanceDataElement = document.getElementById('distanceData');
         const gestureIndicator = document.getElementById('gestureIndicator');
+        const audioVizElement = document.getElementById('audioViz');
+        const audioLevelsElement = document.getElementById('audioLevels');
+        const debugOutput = document.getElementById('debugOutput');
+        const DEBUG_MAX_LINES = 120;
 
         // ===== STEP 2: DECLARE GLOBAL VARIABLES =====
         // These variables store the state (current condition) of our application
         
         let handLandmarks = null;      // Will store detected hand positions (null = none detected)
         let animationFrame = 0;        // Counter that increases every frame (for animations)
-        let particles = [];            // Empty array that will store particle objects
         let currentGesture = 'NONE';   // String storing what gesture is currently detected
 
         // Object storing which visual effects are ON (true) or OFF (false)
@@ -203,10 +259,79 @@
             skeleton: true,   // Draw connecting lines between hand landmarks
             nodes: true,      // Draw circular nodes at fingertips
             data: true,       // Draw 3D data visualization cube
-            particles: true   // Draw particle trail effects
+            music: true       // Generate music from hand movements
         };
 
+        // ===== STEP 2B: WEB AUDIO API SETUP =====
+        // The Web Audio API lets us generate and manipulate sound
+        // Think of it like a synthesizer that we control with JavaScript
+        
+        let audioContext = null;       // The main audio engine (created when user interacts)
+        let masterGain = null;         // Master volume control
+        
+        // Store oscillator nodes for each finger ON EACH HAND
+        // Now we track left hand and right hand separately!
+        const fingerOscillators = {
+            left: {
+                thumb: null,
+                index: null,
+                middle: null,
+                ring: null,
+                pinky: null
+            },
+            right: {
+                thumb: null,
+                index: null,
+                middle: null,
+                ring: null,
+                pinky: null
+            }
+        };
+        
+        // Store gain nodes for each finger (volume control per finger per hand)
+        const fingerGains = {
+            left: {
+                thumb: null,
+                index: null,
+                middle: null,
+                ring: null,
+                pinky: null
+            },
+            right: {
+                thumb: null,
+                index: null,
+                middle: null,
+                ring: null,
+                pinky: null
+            }
+        };
+        
+        // Track whether audio has been initialized (needs user interaction first)
+        let audioInitialized = false;
+
         // ===== STEP 3: DEFINE HELPER FUNCTIONS =====
+
+        /**
+        * logDebug - Write debug info to the on-screen panel
+        * @param {string} fn - Function name
+        * @param {string} msg - Debug message
+        * @param {string} level - info | warn | error
+        */
+        function logDebug(fn, msg, level = 'info') {
+            const line = document.createElement('div');
+            line.className = `debug-line debug-${level}`;
+            line.innerHTML = `<span class="debug-func">[${fn}]</span> ${msg}`;
+
+            debugOutput.appendChild(line);
+
+            // Auto-scroll to bottom
+            debugOutput.scrollTop = debugOutput.scrollHeight;
+
+            // Cap total lines
+            while (debugOutput.children.length > DEBUG_MAX_LINES) {
+                debugOutput.removeChild(debugOutput.firstChild);
+            }
+        }
 
         /**
          * toggleEffect - Turn a visual effect ON or OFF
@@ -215,6 +340,7 @@
          * This function is called when you click one of the control buttons
          */
         function toggleEffect(effect) {
+            logDebug('toggleEffect', `Toggling effect: ${effect}`);
             // Flip the boolean value (true → false, false → true)
             effects[effect] = !effects[effect];
             
@@ -222,6 +348,295 @@
             // 'event.target' automatically refers to the button that was clicked
             const btn = event.target;
             btn.classList.toggle('active'); // Add or remove 'active' CSS class
+
+            logDebug(
+                'toggleEffect',
+                `${effect} is now ${effects[effect] ? 'ON' : 'OFF'}`
+            );
+        }
+
+        /**
+         * toggleMusic - Toggle music generation on/off
+         * Special handling because audio needs user interaction to start
+         */
+        function toggleMusic() {
+            // First time: initialize audio (browsers require user interaction)
+            if (!audioInitialized) {
+                initializeAudio();
+            }
+            
+            // Toggle the music effect
+            effects.music = !effects.music;
+            
+            // Update button appearance
+            const btn = event.target;
+            btn.classList.toggle('active');
+            
+            // Show or hide audio visualizer
+            audioVizElement.style.display = effects.music ? 'block' : 'none';
+            
+            // Mute or unmute all oscillators
+            if (effects.music) {
+                // Turn music on - oscillators will be controlled by hand positions
+                console.log('Music enabled');
+            } else {
+                // Turn music off - mute all oscillators
+                muteAllOscillators();
+            }
+        }
+
+        /**
+         * initializeAudio - Set up the Web Audio API
+         * Creates the audio context and all the sound generators
+         * NOW WITH DUAL-HAND SUPPORT!
+         * 
+         * This only needs to run once, when the user first enables music
+         */
+        function initializeAudio() {
+            logDebug('initializeAudio', 'Initializing Web Audio API');
+            // Create the audio context (the main audio engine)
+            // AudioContext is the Web Audio API's main interface
+            audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            
+            // Create master gain node (master volume control)
+            // This controls the final output volume
+            masterGain = audioContext.createGain();
+            masterGain.gain.value = 0.25; // Set to 25% volume (lower since we have 2 hands now)
+            masterGain.connect(audioContext.destination); // Connect to speakers
+            logDebug('initializeAudio', 'AudioContext + masterGain created');
+
+            
+            // ===== CREATE OSCILLATORS FOR BOTH HANDS =====
+            // Left hand = melodic/harmonic tones
+            // Right hand = percussive/bass tones (different timbres)
+            
+            const hands = ['left', 'right'];
+            const fingers = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+            
+            // Different waveforms for each hand to distinguish them sonically
+            // Left hand: More melodic, smooth waveforms
+            const leftWaveforms = ['sine', 'triangle', 'sine', 'triangle', 'sine'];
+            // Right hand: More textured, buzzy waveforms
+            const rightWaveforms = ['sawtooth', 'square', 'sawtooth', 'square', 'triangle'];
+            
+            hands.forEach((hand) => {
+                const waveforms = hand === 'left' ? leftWaveforms : rightWaveforms;
+                
+                fingers.forEach((finger, i) => {
+                    // Create oscillator (sound generator)
+                    const osc = audioContext.createOscillator();
+                    osc.type = waveforms[i]; // Different waveform for each finger
+                    // Waveforms create different timbres (sound qualities):
+                    // - sine: pure, smooth tone (like a flute)
+                    // - triangle: slightly buzzy, warm (like a clarinet)
+                    // - square: hollow, woody (like early video games)
+                    // - sawtooth: bright, brassy (like a synth lead)
+                    
+                    osc.frequency.value = 220; // Start at A3 (220 Hz)
+                    osc.start(); // Start oscillating immediately (but silent until gain > 0)
+                    
+                    // Create gain node (volume control for this finger)
+                    const gain = audioContext.createGain();
+                    gain.gain.value = 0; // Start silent
+                    
+                    // Connect: oscillator → gain → master → speakers
+                    osc.connect(gain);
+                    gain.connect(masterGain);
+                    
+                    // Store in our tracking objects
+                    fingerOscillators[hand][finger] = osc;
+                    fingerGains[hand][finger] = gain;
+                });
+            });
+            
+            audioInitialized = true;
+            console.log('Audio initialized successfully - Dual hand mode enabled!');
+            logDebug('initializeAudio', 'Audio initialized successfully');
+        }
+
+        /**
+         * muteAllOscillators - Silence all finger oscillators on both hands
+         * Called when music is turned off
+         */
+        function muteAllOscillators() {
+            if (!audioInitialized) return;
+            
+            const hands = ['left', 'right'];
+            const fingers = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+            
+            hands.forEach(hand => {
+                fingers.forEach(finger => {
+                    if (fingerGains[hand][finger]) {
+                        // Smoothly fade to silence over 0.1 seconds
+                        fingerGains[hand][finger].gain.setTargetAtTime(0, audioContext.currentTime, 0.1);
+                    }
+                });
+            });
+        }
+
+        /**
+         * updateMusicFromHand - Generate music based on hand position
+         * @param {Array} landmarks - The 21 hand landmark points
+         * @param {string} handType - "left" or "right"
+         * 
+         * This is the magic function that turns hand movements into sound!
+         * NOW SUPPORTS BOTH HANDS SIMULTANEOUSLY!
+         * 
+         * How it works:
+         * 1. Calculate distance from each fingertip to palm center
+         * 2. Map distance to musical pitch (frequency in Hz)
+         * 3. Map distance to volume (louder when farther)
+         * 4. Update the oscillators in real-time
+         * 
+         * Left hand = Higher frequency range (melody)
+         * Right hand = Lower frequency range (bass/harmony)
+         */
+        function updateMusicFromHand(landmarks, handType) {
+            if (!audioInitialized || !effects.music) return;
+            
+            // Get palm center position (landmark 9 is middle finger base)
+            const palmCenter = landmarks[9];
+            
+            // Define which fingertips we're using
+            // Format: [fingerName, landmarkIndex]
+            const fingerTips = [
+                ['thumb', 4],   // Thumb tip
+                ['index', 8],   // Index tip
+                ['middle', 12], // Middle tip
+                ['ring', 16],   // Ring tip
+                ['pinky', 20]   // Pinky tip
+            ];
+            
+            // ===== DIFFERENT BASE FREQUENCIES FOR EACH HAND =====
+            // Left hand plays HIGHER notes (melody/lead)
+            // Right hand plays LOWER notes (bass/rhythm)
+            // This creates a natural separation in the stereo field!
+            
+            const baseFrequencies = {
+                left: {
+                    thumb: 220,   // A3 - Mid bass
+                    index: 330,   // E4 - Mid
+                    middle: 440,  // A4 - Standard A
+                    ring: 550,    // C#5 - Mid-high
+                    pinky: 660    // E5 - High
+                },
+                right: {
+                    thumb: 110,   // A2 - Deep bass
+                    index: 165,   // E3 - Bass
+                    middle: 220,  // A3 - Low mid
+                    ring: 275,    // C#4 - Mid
+                    pinky: 330    // E4 - Upper mid
+                }
+            };
+            
+            // Store audio info for visualization
+            let audioInfo = [];
+            
+            // Process each finger
+            fingerTips.forEach(([fingerName, tipIndex]) => {
+                const fingerTip = landmarks[tipIndex];
+                
+                // ===== CALCULATE DISTANCE FROM FINGERTIP TO PALM =====
+                // Using 3D distance formula: √(Δx² + Δy² + Δz²)
+                const dx = fingerTip.x - palmCenter.x;
+                const dy = fingerTip.y - palmCenter.y;
+                const dz = fingerTip.z - palmCenter.z;
+                const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                
+                // ===== MAP DISTANCE TO PITCH =====
+                // When finger is close to palm: lower pitch (base frequency)
+                // When finger is far from palm: higher pitch (up to 3x base frequency)
+                // We multiply the base frequency by a scaling factor
+                
+                // Typical distance range is 0 to 0.3 (normalized coordinates)
+                // We'll map this to a pitch multiplier of 1x to 3x
+                const pitchMultiplier = 1 + (distance * 8); // Range: 1 to ~3.4
+                const frequency = baseFrequencies[handType][fingerName] * pitchMultiplier;
+                
+                // Clamp frequency to reasonable range (20 Hz to 2000 Hz)
+                const clampedFreq = Math.max(20, Math.min(2000, frequency));
+                
+                // ===== MAP DISTANCE TO VOLUME =====
+                // When finger is extended (far from palm): louder
+                // When finger is curled (close to palm): quieter
+                
+                // Map distance (0 to 0.3) to volume (0 to 0.4)
+                // Slightly lower max volume since we have 2 hands now
+                let volume = distance * 1.3; // Scale up the effect
+                volume = Math.max(0, Math.min(0.4, volume)); // Clamp to 0-0.4
+                
+                // ===== UPDATE THE OSCILLATOR =====
+                const osc = fingerOscillators[handType][fingerName];
+                const gain = fingerGains[handType][fingerName];
+                
+                if (osc && gain) {
+                    // Smoothly transition to new frequency
+                    // setTargetAtTime creates a smooth exponential curve
+                    // Parameters: (target, startTime, timeConstant)
+                    osc.frequency.setTargetAtTime(
+                        clampedFreq,              // Target frequency
+                        audioContext.currentTime,  // Start now
+                        0.05                       // Smooth over 50ms
+                    );
+                    
+                    // Smoothly transition to new volume
+                    gain.gain.setTargetAtTime(
+                        volume,
+                        audioContext.currentTime,
+                        0.05
+                    );
+                    
+                    // Store for visualization
+                    audioInfo.push({
+                        hand: handType,
+                        finger: fingerName,
+                        freq: Math.round(clampedFreq),
+                        volume: volume,
+                        distance: distance.toFixed(3)
+                    });
+                }
+            });
+            
+            // Update visual display
+            updateAudioVisualization(audioInfo, handType);
+        }
+        
+        /**
+         * updateAudioVisualization - Show audio levels in the UI
+         * @param {Array} audioInfo - Array of objects with finger audio data
+         * @param {string} handType - "left" or "right"
+         */
+        function updateAudioVisualization(audioInfo, handType) {
+            if (!audioLevelsElement) return;
+            
+            // Build HTML for audio levels display
+            // We'll show both hands separately with different colors
+            let html = '';
+            
+            // Color coding for each hand
+            const handColor = handType === 'left' ? '#00d4ff' : '#ff6b00';
+            const handLabel = handType === 'left' ? '🎹 LEFT' : '🎸 RIGHT';
+            
+            html += `<div style="margin: 8px 0; color: ${handColor}; font-weight: bold;">${handLabel}</div>`;
+            
+            audioInfo.forEach(info => {
+                // Create a visual bar representing volume
+                const barWidth = Math.round(info.volume * 100);
+                const bar = '█'.repeat(Math.max(1, barWidth / 8));
+                
+                html += `<div style="margin: 2px 0; font-size: 11px;">
+                    <span style="display: inline-block; width: 45px; color: ${handColor};">${info.finger}:</span>
+                    <span style="color: #00ff8c;">${bar}</span>
+                    <span style="color: #666; font-size: 9px; margin-left: 5px;">${info.freq}Hz</span>
+                </div>`;
+            });
+            
+            // If this is a left hand, we're starting fresh; if right hand, append
+            if (handType === 'left') {
+                audioLevelsElement.innerHTML = html;
+            } else {
+                audioLevelsElement.innerHTML += html;
+            }
         }
 
         /**
@@ -241,80 +656,7 @@
         window.addEventListener('resize', resizeCanvas);
 
         // ============================================
-        // STEP 4: PARTICLE SYSTEM CLASS
-        // 
-        // Particles are small glowing dots that trail behind your fingertips
-        // A "class" is like a blueprint for creating objects
-        // ============================================
-        
-        class Particle {
-            /**
-             * Constructor - runs automatically when you create a new Particle
-             * Example: new Particle(100, 200, '#00ff8c')
-             * 
-             * @param {number} x - Starting X coordinate
-             * @param {number} y - Starting Y coordinate  
-             * @param {string} color - CSS color (like '#00ff8c')
-             */
-            constructor(x, y, color) {
-                // Store starting position
-                this.x = x;
-                this.y = y;
-                
-                // Random velocity (speed and direction) for movement
-                // Math.random() returns a number between 0 and 1
-                // (Math.random() - 0.5) gives us a number between -0.5 and +0.5
-                // Multiplying by 2 gives us -1 to +1
-                this.vx = (Math.random() - 0.5) * 2;  // Horizontal speed
-                this.vy = (Math.random() - 0.5) * 2;  // Vertical speed
-                
-                // Life starts at 1 (100%) and decreases to 0 (dead)
-                this.life = 1;
-                
-                // Store the color
-                this.color = color;
-                
-                // Random size between 1 and 4 pixels
-                this.size = Math.random() * 3 + 1;
-            }
-
-            /**
-             * update - Called every frame to move and fade the particle
-             */
-            update() {
-                this.x += this.vx;       // Move horizontally
-                this.y += this.vy;       // Move vertically
-                this.life -= 0.02;       // Decrease life (particle fades out)
-                this.size *= 0.98;       // Shrink slightly (98% of previous size)
-            }
-
-            /**
-             * draw - Renders this particle on the canvas
-             * @param {CanvasRenderingContext2D} ctx - The canvas context to draw on
-             */
-            draw(ctx) {
-                ctx.save();  // Save current canvas settings (we'll restore them after)
-                
-                // Set transparency based on remaining life
-                // When life=1, it's fully opaque. When life=0, it's invisible
-                ctx.globalAlpha = this.life;
-                
-                // Set up drawing style
-                ctx.fillStyle = this.color;
-                ctx.shadowBlur = 10;        // How blurry the glow is
-                ctx.shadowColor = this.color; // Color of the glow
-                
-                // Draw a filled circle
-                ctx.beginPath();
-                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2); // Full circle (0 to 2π radians)
-                ctx.fill();
-                
-                ctx.restore();  // Restore original canvas settings
-            }
-        }
-
-        // ============================================
-        // STEP 5: SETUP MEDIAPIPE HANDS
+        // STEP 4: SETUP MEDIAPIPE HANDS
         // 
         // MediaPipe is Google's AI library for hand tracking
         // It analyzes video frames and finds hand positions
@@ -376,7 +718,7 @@
         });
 
         // ============================================
-        // STEP 6: MAIN PROCESSING FUNCTION
+        // STEP 5: MAIN PROCESSING FUNCTION
         // 
         // This function runs every time MediaPipe detects hands
         // It's the heart of the program!
@@ -389,24 +731,15 @@
          *   - results.multiHandedness: Array telling us if each hand is left or right
          */
         function onResults(results) {
+            logDebug(
+                'onResults',
+                `Hands detected: ${results.multiHandLandmarks?.length || 0}`
+            );
             ctx.save();  // Save current canvas state (styles, transformations, etc.)
             
             // Clear the entire canvas (erase the previous frame)
             // This prevents trails/ghosting from previous drawings
             ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-            // ===== UPDATE AND DRAW PARTICLES =====
-            if (effects.particles) {
-                // Filter out dead particles (where life <= 0)
-                // This keeps the particles array from growing infinitely
-                particles = particles.filter(p => p.life > 0);
-                
-                // Update and draw each remaining particle
-                particles.forEach(p => {
-                    p.update(); // Move it and decrease life
-                    p.draw(ctx); // Draw it on canvas
-                });
-            }
 
             // ===== PROCESS DETECTED HANDS =====
             
@@ -423,9 +756,11 @@
                     
                     // Get whether this is a "Left" or "Right" hand
                     const handedness = results.multiHandedness[handIndex].label;
+                    logDebug('onResults', `Processing ${handedness} hand`);
                     
                     // Analyze the hand landmarks to detect what gesture it's making
                     const gesture = detectGesture(landmarks);
+                    logDebug('detectGesture', `${handedness} → ${gesture}`);
                     
                     // For the first hand only (handIndex === 0), update the gesture display
                     if (handIndex === 0) {
@@ -436,22 +771,11 @@
                     // Draw all the visual effects for this hand!
                     drawAdvancedHand(landmarks, handedness, gesture);
 
-                    // ===== SPAWN NEW PARTICLES AT FINGERTIPS =====
-                    if (effects.particles) {
-                        // Array of fingertip landmark indices
-                        // MediaPipe assigns number to each point: 4=thumb tip, 8=index tip, etc.
-                        [4, 8, 12, 16, 20].forEach(tipIndex => {
-                            // Convert normalized coordinates to canvas pixels
-                            const tip = toCanvas(landmarks[tipIndex]);
-                            
-                            // 30% chance to spawn a particle each frame
-                            // Without this check, we'd spawn 5 particles EVERY frame = too many!
-                            if (Math.random() > 0.7) {
-                                // Create a new particle and add it to our array
-                                particles.push(new Particle(tip.x, tip.y, '#00ff8c'));
-                            }
-                        });
-                    }
+                    // ===== GENERATE MUSIC FROM HAND POSITION =====
+                    // Now we process BOTH hands for music!
+                    // Determine which hand this is (left or right)
+                    const handType = handedness.toLowerCase(); // "Left" or "Right" → "left" or "right"
+                    updateMusicFromHand(landmarks, handType);
                 });
 
                 // Update the info display with number of detected hands
@@ -476,6 +800,10 @@
                 gestureDataElement.innerHTML = '';
                 currentGesture = 'NONE';
                 gestureIndicator.style.display = 'none'; // Hide gesture box
+                
+                // Mute music when no hands detected
+                logDebug('onResults', 'No hands detected', 'warn');
+                muteAllOscillators();
             }
 
             ctx.restore();  // Restore canvas state
@@ -486,7 +814,7 @@
         }
 
         // ============================================
-        // STEP 7: COORDINATE CONVERSION
+        // STEP 6: COORDINATE CONVERSION
         // 
         // MediaPipe returns "normalized" coordinates (0 to 1)
         // We need to convert them to actual pixel positions
@@ -518,7 +846,7 @@
         }
 
         // ============================================
-        // STEP 8: DISTANCE CALCULATION
+        // STEP 7: DISTANCE CALCULATION
         // 
         // Calculate the distance between two hands using 3D math
         // ============================================
@@ -547,7 +875,7 @@
         }
 
         // ============================================
-        // STEP 9: GESTURE DETECTION
+        // STEP 8: GESTURE DETECTION
         // 
         // Analyze finger positions to determine what gesture is being made
         // This is simple pattern matching based on which fingers are extended
@@ -615,7 +943,7 @@
         }
 
         // ============================================
-        // STEP 10: UPDATE UI DISPLAYS
+        // STEP 9: UPDATE UI DISPLAYS
         // ============================================
         
         /**
@@ -636,7 +964,7 @@
         }
 
         // ============================================
-        // STEP 11: MAIN DRAWING ORCHESTRATOR
+        // STEP 10: MAIN DRAWING ORCHESTRATOR
         // 
         // This function coordinates drawing all visual effects for one hand
         // ============================================
@@ -683,7 +1011,7 @@
         }
 
         // ============================================
-        // STEP 12: DRAWING FUNCTIONS
+        // STEP 11: DRAWING FUNCTIONS
         // 
         // These functions do the actual drawing on the canvas
         // They use the Canvas 2D API to create shapes, lines, and text
@@ -1026,7 +1354,7 @@
         }
 
         // ============================================
-        // STEP 13: GLITCH EFFECT
+        // STEP 12: GLITCH EFFECT
         // 
         // Randomly add glitch bars for cyberpunk aesthetic
         // This runs independently every 100 milliseconds
@@ -1068,14 +1396,16 @@
         // This program combines:
         // - AI computer vision (MediaPipe)
         // - Real-time graphics (Canvas 2D)
-        // - Particle physics simulation
         // - Gesture recognition
+        // - DUAL-HAND interactive music generation (Web Audio API)
         // - Cyberpunk aesthetic design
         // 
         // To learn more:
         // - Canvas API: https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API
         // - MediaPipe: https://google.github.io/mediapipe/
+        // - Web Audio API: https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API
         // - JavaScript: https://javascript.info/
+        // - Music Theory: https://www.musictheory.net/
         // ============================================
     </script>
 </body>
