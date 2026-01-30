@@ -1,0 +1,138 @@
+        /* ============================================
+           CSS STYLES - This section controls how everything looks
+           ============================================ */
+        
+        /* Reset default browser styles so everything starts clean */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box; /* Makes width/height calculations easier */
+        }
+
+        body {
+            /* Courier New gives us that computer/terminal look */
+            font-family: 'Courier New', monospace;
+            background: #000; /* Pure black background */
+            overflow: hidden; /* Hide scrollbars for cleaner look */
+        }
+
+        /* Main container holds ALL elements */
+        #container {
+            position: relative; /* Children can position themselves relative to this */
+            width: 100vw;  /* 100% of viewport (browser window) width */
+            height: 100vh; /* 100% of viewport height */
+        }
+
+        /* The webcam video feed */
+        #videoElement {
+            position: absolute; /* Position freely within container */
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover; /* Scale video to fill container without distortion */
+            transform: scaleX(-1); /* Mirror horizontally (like looking in a mirror) */
+        }
+
+        /* Transparent canvas layer where we draw hand tracking graphics */
+        #canvas {
+            position: absolute; /* Stack on top of video */
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            /* NO transform here - we manually flip coordinates so text is readable! */
+        }
+
+        /* Information box in top-left corner */
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #00ff8c; /* Neon green text */
+            font-size: 14px;
+            text-shadow: 0 0 10px #00ff8c; /* Glowing effect around text */
+            z-index: 100; /* Make sure it appears above other elements */
+            background: rgba(0, 0, 0, 0.7); /* Semi-transparent black (70% opaque) */
+            padding: 15px;
+            border: 1px solid #00ff8c; /* Neon green border */
+            max-width: 300px;
+        }
+
+        #info div {
+            margin: 5px 0; /* Space between info lines */
+        }
+
+
+        /* Container for control buttons at bottom of screen */
+        .controls {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%); /* Center horizontally using transform trick */
+            display: flex; /* Arrange buttons in a row */
+            gap: 10px; /* Space between buttons */
+        }
+
+        /* Styling for individual control buttons */
+        .control-btn {
+            background: rgba(0, 255, 140, 0.2); /* Semi-transparent green */
+            border: 1px solid #00ff8c;
+            color: #00ff8c;
+            padding: 10px 20px;
+            cursor: pointer; /* Show hand cursor when hovering */
+            font-family: 'Courier New', monospace;
+            text-shadow: 0 0 10px #00ff8c;
+            transition: all 0.3s; /* Smooth animations on hover */
+        }
+
+        /* Button appearance when hovering mouse over it */
+        .control-btn:hover {
+            background: rgba(0, 255, 140, 0.4); /* Brighter green */
+            box-shadow: 0 0 20px #00ff8c; /* Extra glow */
+        }
+
+        /* Button appearance when effect is turned ON */
+        .control-btn.active {
+            background: rgba(0, 255, 140, 0.6); /* Even brighter green */
+        }
+
+        /* ===== DEBUG PANEL ===== */
+        #debugPanel {
+            position: absolute;
+            top: 0;
+            right: 0;
+            width: 320px;
+            height: 100vh;
+            background: rgba(0, 0, 0, 0.15);
+            color: #00d4ff;
+            font-size: 11px;
+            font-family: 'Courier New', monospace;
+            padding: 10px;
+            overflow-y: auto;
+            z-index: 999;
+        }
+
+        #debugPanel h3 {
+            margin-bottom: 8px;
+            font-size: 14px;
+            color: #00ff8c;
+            text-shadow: 0 0 8px #00ff8c;
+        }
+
+        .debug-line {
+            margin-bottom: 4px;
+            opacity: 0.9;
+        }
+
+        .debug-func {
+            color: #ff00ff;
+        }
+
+        .debug-warn {
+            color: #ff6b00;
+        }
+
+        .debug-error {
+            color: #ff4444;
+        }
